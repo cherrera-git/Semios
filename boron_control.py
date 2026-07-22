@@ -6,6 +6,8 @@
 # Requires global_vars.py for all libraries
 ########################################################################################################################
 import serial
+import time
+import subprocess
 
 from global_vars import *
 import global_vars as gv
@@ -131,13 +133,23 @@ class Boron(object):
     # Add device to particle cloud
     def add_dev(self, product, id):
         pass_string = 'Success!'
-        # print(colored('\n\nAdding device to particle cloud...', 'grey'))
-        out = subprocess.run(['particle', 'product', 'device', 'add', product, id], capture_output=True)
-        out = out.stdout
-        if pass_string in out.decode('utf-8'):
-            print(colored(pass_string, 'green'))
-        else:
-            print(colored('Adding device to product failed', 'red'))
+        retries = 3
+        
+        while retries > 0:
+            out = subprocess.run(['particle', 'product', 'device', 'add', product, id], capture_output=True)
+            stdout_str = out.stdout.decode('utf-8')
+            
+            if pass_string in stdout_str or "already exists" in stdout_str.lower():
+                print(colored('Success!', 'green'))
+                return  # Exit function successfully
+            else:
+                print(colored(f'Particle Cloud processing... retrying in 5 seconds... ({retries} attempts left)', 'yellow'))
+                time.sleep(5)
+                retries -= 1
+                
+        # If it fails 3 times in a row, then print the actual hard failure
+        print(colored('Adding device to product failed', 'red'))
+        print(colored(f"API Error details: {stdout_str}", 'red'))
 
     # Upload FW using usb comms
     def usb_fw_upload(self, file):
