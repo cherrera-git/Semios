@@ -1,6 +1,5 @@
 ########################################################################################################################
-# Written by: Rishi Uppal
-# Date: April 12, 2022
+# Written by: Rishi Uppal (Patched 2026)
 # Module: boron_control.py
 # This module uses USB comms with Particle Boron to make built in calls for base metrics (id, connection, etc..)
 # Requires global_vars.py for all libraries
@@ -8,6 +7,7 @@
 import serial
 import time
 import subprocess
+import re
 
 from global_vars import *
 import global_vars as gv
@@ -17,8 +17,6 @@ class Boron(object):
 
     def __init__(self):
         self.boron_id = None
-        # self.baud = 115200
-        # self.ports = list(serial.tools.list_ports.comports())
         self.ping = None
         self.cell_cloud_status = None
         self.id = None
@@ -29,18 +27,25 @@ class Boron(object):
     def connect(self):
         no_dev = 'No devices found'
         out = subprocess.run(['particle', 'usb', 'list'], capture_output=True)
-        out = out.stdout
-        if no_dev in str(out):
+        out_str = out.stdout.decode('utf-8')
+        
+        if no_dev in out_str:
             logging.error('BORON: ' + str(ConnectionError))
             gv.boron_conn = False
             return
         else:
-            out = str(out)
-            out = out[2:-3]
-            out = out.split(' ')
-            self.id = out[2][1:-1]
+            # Safely search the output string for exactly 24 hexadecimal characters
+            match = re.search(r'([0-9a-fA-F]{24})', out_str)
+            
+            if match:
+                self.id = match.group(1)
+            else:
+                print(colored('Error: Could not extract Device ID from CLI output.', 'red'))
+                gv.boron_conn = False
+                return
+
             if debug is True:
-                print(id)
+                print(self.id)
             test_dict_out['particle_id'] = self.id
             print(colored('\nBoron found, using CLI\n', 'green'))
             gv.boron_conn = True
@@ -57,14 +62,10 @@ class Boron(object):
             if out_str not in str(out):
                 if debug is True:
                     print('dfu connection not working')
-                # gv.dfu_mode = False
-                # print(colored('Boron dfu mode not working', 'red'))
                 return False
             else:
                 if debug is True:
                     print('In dfu mode')
-                # gv.dfu_mode = True
-                # print(colored('Boron in dfu mode', 'green'))
                 return True
         if state is False:
             out_str = 'Done.'
@@ -83,43 +84,29 @@ class Boron(object):
         out_str = 'Done.'
         out = subprocess.run(['particle', 'usb', 'start-listening'], capture_output=True)
         out = out.stdout
-        # print(out)
         if out_str not in str(out):
             if debug is True:
                 print('listen mode not working')
             self.listen_mode = False
-            # print(colored('Boron listen mode not working', 'red'))
         else:
             if debug is True:
                 print('In listening mode')
             self.listen_mode = True
-            # print(colored('Boron in listen mode', 'green'))
 
     # Check boron cloud status
     def cloud_status(self):
         no_conn = 'disconnected'
         yes_conn = 'connected'
-        # try_con = 'connecting'
         out = subprocess.run(['particle', 'usb', 'cloud-status', self.id], capture_output=True)
-        # time.sleep(1)
         out = out.stdout.decode('utf-8')
-        # print('This is boron out: ' + str(out))
         gv.cell_cloud_status = str(out)
+        
         if gv.debug is True:
             print('This is from Boron: ' + str(out))
             print(repr(out))
             print(type(out))
             print(len(out))
-            # print(repr(yes_conn))
-            # print(type(yes_conn))
-        # if gv.cell_cloud_status == no_conn:
-        #     print(colored('disconnected from cloud, trying again....', 'yellow'))
-        #     gv.cell_cloud_status = False
-        #     return
-        # if gv.cell_cloud_status == yes_conn:
-        #     print(colored('connected to cloud', 'green'))
-        #     gv.cell_cloud_status = True
-        #     return
+            
         if len(out) == 21:
             gv.cell_cloud_status = False
             return
@@ -139,15 +126,16 @@ class Boron(object):
             out = subprocess.run(['particle', 'product', 'device', 'add', product, id], capture_output=True)
             stdout_str = out.stdout.decode('utf-8')
             
+            # Check for success OR if it already exists (in case it worked in the background)
             if pass_string in stdout_str or "already exists" in stdout_str.lower():
-                print(colored('Success!', 'green'))
-                return  # Exit function successfully
+                print(colored(pass_string, 'green'))
+                return 
             else:
                 print(colored(f'Particle Cloud processing... retrying in 5 seconds... ({retries} attempts left)', 'yellow'))
                 time.sleep(5)
                 retries -= 1
                 
-        # If it fails 3 times in a row, then print the actual hard failure
+        # If it fails 3 times in a row, print the actual Particle CLI error for debugging
         print(colored('Adding device to product failed', 'red'))
         print(colored(f"API Error details: {stdout_str}", 'red'))
 
@@ -161,9 +149,7 @@ class Boron(object):
             print(colored(pass_string, 'green'))
         else:
             print(colored('Flash failed', 'red'))
-        # print(out)
 
-    # TODO update cmd to add in OS ver.  Very important!!
     # Update OS on Boron
     def run_update(self, os_ver):
         out = subprocess.run(['particle', 'usb', 'update', os_ver, ' -v'], capture_output=True)
